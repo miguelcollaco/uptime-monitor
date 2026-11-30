@@ -56,10 +56,13 @@ export async function buildSummary(env: Env): Promise<SummaryResponse> {
         LIMIT 20`,
     ),
     // Each region's result from the latest run of every monitor.
+    // CROSS JOIN makes SQLite loop over monitors and look up region_checks by
+    // index. With a plain JOIN it scanned all of region_checks on every rebuild,
+    // which used most of the free plan's 5M daily rows read.
     env.DB.prepare(
       `SELECT rc.monitor_id, rc.region, rc.colo, rc.ok, rc.latency_ms
-         FROM region_checks rc
-         JOIN monitors m ON m.id = rc.monitor_id AND rc.checked_at = m.last_checked_at`,
+         FROM monitors m
+        CROSS JOIN region_checks rc ON rc.monitor_id = m.id AND rc.checked_at = m.last_checked_at`,
     ),
   ]);
 
