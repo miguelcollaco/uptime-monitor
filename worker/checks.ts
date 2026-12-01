@@ -151,16 +151,25 @@ export async function runAllChecks(env: Env, now = Date.now()): Promise<CheckRes
       }
     } else {
       failures += 1;
+      const down = perRegion.filter((rr) => !rr.ok).length;
       if (failures >= threshold && m.status !== "down") {
         // r.error already lists each failing region, e.g.
         // "Down in 2/3 regions: Europe: Timed out after 10000 ms; US East: Unexpected status 503"
         status = "down";
         statements.push(
           env.DB.prepare(
-            "INSERT INTO incidents (monitor_id, started_at, cause) VALUES (?, ?, ?)",
-          ).bind(m.id, r.checkedAt, r.error),
+            "INSERT INTO incidents (monitor_id, started_at, cause, regions_down) VALUES (?, ?, ?, ?)",
+          ).bind(m.id, r.checkedAt, r.error, down),
         );
         alerts.push(`🔴 **${m.name}** is down: ${r.error} (${m.url})`);
+      } else if (m.status === "down") {
+        // Still down: keep the cause from the run where the most regions failed.
+        statements.push(
+          env.DB.prepare(
+            `UPDATE incidents SET cause = ?, regions_down = ?
+             WHERE monitor_id = ? AND resolved_at IS NULL AND COALESCE(regions_down, 0) < ?`,
+          ).bind(r.error, down, m.id, down),
+        );
       }
     }
 
