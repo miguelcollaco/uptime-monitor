@@ -5,8 +5,12 @@ import { utcDay } from "./summary";
 import { LOCKOUT_MS } from "./auth";
 import { checkFromRegions, combineRegions, type RegionResult } from "./regions";
 
-/** How long per-region results are kept (the latency chart shows up to 7 days). */
-const REGION_HISTORY_DAYS = 7;
+/**
+ * How long raw `checks` and `region_checks` rows are kept. The latency chart
+ * shows up to 7 days; the uptime bars read `daily_stats`, which every check
+ * updates in the same batch, so older raw rows are no longer needed.
+ */
+const RAW_HISTORY_DAYS = 7;
 
 export interface CheckResult {
   monitorId: number;
@@ -186,17 +190,18 @@ export async function runAllChecks(env: Env, now = Date.now()): Promise<CheckRes
     await sendAlert(env, text);
   }
 
-  // Once a day (the run that lands in 03:00–03:04 UTC), drop old check rows.
+  // Once a day (the run that lands in 03:00–03:04 UTC), drop old rows. The
+  // deletes on checked_at use idx_checks_time / idx_region_checks_time.
   const d = new Date(now);
   if (d.getUTCHours() === 3 && d.getUTCMinutes() < 5) {
-    const cutoff = now - intVar(env.RETENTION_DAYS, 90) * 24 * 60 * 60 * 1000;
+    const DAY_MS = 24 * 60 * 60 * 1000;
+    const statsCutoff = now - intVar(env.RETENTION_DAYS, 90) * DAY_MS;
+    const rawCutoff = now - RAW_HISTORY_DAYS * DAY_MS;
     await env.DB.batch([
-      env.DB.prepare("DELETE FROM checks WHERE checked_at < ?").bind(cutoff),
-      env.DB.prepare("DELETE FROM daily_stats WHERE day < ?").bind(utcDay(cutoff)),
+      env.DB.prepare("DELETE FROM checks WHERE checked_at < ?").bind(rawCutoff),
+      env.DB.prepare("DELETE FROM region_checks WHERE checked_at < ?").bind(rawCutoff),
+      env.DB.prepare("DELETE FROM daily_stats WHERE day < ?").bind(utcDay(statsCutoff)),
       env.DB.prepare("DELETE FROM login_failures WHERE at < ?").bind(now - LOCKOUT_MS),
-      env.DB.prepare("DELETE FROM region_checks WHERE checked_at < ?").bind(
-        now - REGION_HISTORY_DAYS * 24 * 60 * 60 * 1000,
-      ),
     ]);
   }
 

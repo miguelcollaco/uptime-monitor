@@ -21,8 +21,10 @@ export function utcDay(ts: number): string {
  *
  * Reads about (90 + 288 + regions) rows per monitor: one daily_stats row per
  * day in the window, the combined checks of the last 24 hours, and each
- * region's result from the latest run. The LiveStatus Durable
- * Object calls this once per cron run and serves the result to every viewer.
+ * region's result from the latest run. The LiveStatus Durable Object calls
+ * this once per cron run and serves the result to every viewer. Every query
+ * here must stay an index search: scanning `checks` or `region_checks` on each
+ * rebuild used most of D1's free daily read limit.
  */
 export async function buildSummary(env: Env): Promise<SummaryResponse> {
   const now = Date.now();
@@ -41,13 +43,16 @@ export async function buildSummary(env: Env): Promise<SummaryResponse> {
         ORDER BY day`,
     ).bind(firstDay),
     env.DB.prepare(
-      `SELECT monitor_id,
+      // CROSS JOIN keeps monitors as the outer loop, so each monitor's last 24h
+      // is a range lookup on idx_checks_monitor_time. Grouping by checks.monitor_id
+      // instead made SQLite walk that index end to end (every row in `checks`).
+      `SELECT m.id AS monitor_id,
               COUNT(*) AS total,
-              SUM(ok) AS ok,
-              CAST(AVG(latency_ms) AS INTEGER) AS avg_latency
-         FROM checks
-        WHERE checked_at >= ?
-        GROUP BY monitor_id`,
+              SUM(c.ok) AS ok,
+              CAST(AVG(c.latency_ms) AS INTEGER) AS avg_latency
+         FROM monitors m
+        CROSS JOIN checks c ON c.monitor_id = m.id AND c.checked_at >= ?
+        GROUP BY m.id`,
     ).bind(now - DAY_MS),
     env.DB.prepare(
       `SELECT i.id, i.monitor_id, m.name AS monitor_name, i.started_at, i.resolved_at, i.cause

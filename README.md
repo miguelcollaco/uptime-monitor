@@ -42,7 +42,7 @@ A small, self-hosted uptime monitor that runs entirely on Cloudflare's free tier
 - **Majority vote:** every run checks each monitor from all regions at once. The run counts as failed only when more than half of the regions that answered saw it fail; its latency is the median of the regions that succeeded. If no region answers at all, the Worker checks from wherever it's running so monitoring never stops.
 - A monitor is marked **down** only after `FAILURE_THRESHOLD` failed runs in a row (default 2), so one blip doesn't page you. One alert goes out when it goes down (naming the regions that failed, e.g. "Down in 2/3 regions (Europe, US East): Timed out after 10000 ms") and one when it recovers.
 - A check fails on timeout (default 10 s), network error, or a status outside the expected range (default 200–399). Latency is measured to the response headers.
-- Check rows older than `RETENTION_DAYS` (default 90) are deleted once a day. Per-region rows (`region_checks`) are kept for 7 days, which is as far back as the latency chart goes.
+- Raw check rows (`checks` and `region_checks`) are kept for 7 days, which is as far back as the latency chart goes, and deleted once a day. The uptime bars read the per-day totals in `daily_stats`, which are kept for `RETENTION_DAYS` (default 90).
 - **Staying in the free tier:** each check also updates a per-day row in `daily_stats`, so building the summary reads about 90 rows per monitor for the uptime bars instead of every check in the window. The `LiveStatus` Durable Object builds the summary once per cron run and serves it to every viewer, so D1 reads don't grow with traffic. Its WebSockets use the Hibernation API, so idle connections cost nothing. If the socket drops, the page polls `/api/summary` every 30 s and keeps reconnecting. Three regions add about 900 Durable Object requests a day and triple the D1 writes for checks, both far below the free limits.
 
 ## Project layout
@@ -133,7 +133,7 @@ In `wrangler.jsonc`:
 | `triggers.crons` | `*/5 * * * *` | How often checks run |
 | `vars.SITE_TITLE` | `Uptime Monitor` | Title on the status page and browser tab |
 | `vars.FAILURE_THRESHOLD` | `2` | Failed runs in a row (each decided by the region vote) before "down" + alert |
-| `vars.RETENTION_DAYS` | `90` | How long check history is kept (and the bar chart window) |
+| `vars.RETENTION_DAYS` | `90` | How long per-day uptime totals are kept (and the bar chart window) |
 | `vars.REGIONS` | `weur,enam,apac` | Where checks run from. Any of `wnam` (US West), `enam` (US East), `sam` (South America), `weur` (Europe), `eeur` (Eastern Europe), `apac` (Asia-Pacific), `oc` (Oceania), `afr` (Africa), `me` (Middle East). An odd number avoids ties; a tie counts as up. |
 
 Secrets (`pnpm wrangler secret put <NAME>`):
